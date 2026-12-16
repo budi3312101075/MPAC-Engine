@@ -48,8 +48,24 @@ namespace MPAC.Middleware.Forms
                 string type = _type.SelectedItem.ToString();
                 _grid.DataSource = _sql.GetLogs(_sql.MasterId, type == "ALL" ? null : type, (int)_top.Value);
 
-                if (_grid.Columns["dc_date"] != null) _grid.Columns["dc_date"].DefaultCellStyle.Format = "yyyy-MM-dd HH:mm:ss";
-                if (_grid.Columns["message"] != null) _grid.Columns["message"].FillWeight = 300;
+                // Kolom lain: ukuran sesuai isi
+                _grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.AllCells;
+
+                var dc = _grid.Columns["dc_date"];
+                if (dc != null)
+                {
+                    dc.DefaultCellStyle.Format = "yyyy-MM-dd HH:mm:ss";
+                    dc.AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
+                    dc.Width = 115;
+                }
+
+                var msg = _grid.Columns["message"];
+                if (msg != null)
+                {
+                    msg.MinimumWidth = 400;                                   
+                    msg.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;   
+                    msg.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
+                }
             }
             catch (Exception ex) { Ui.Error(this, ex); }
         }

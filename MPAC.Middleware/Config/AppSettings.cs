@@ -19,7 +19,7 @@ namespace MPAC.Middleware
         {
             new SettingDef("PollingIntervalMs",       "Polling interval (ms)",                    1000, 200),
             new SettingDef("VerificationIntervalMin", "Verifikasi aktual PLC (menit, 0=off)",       10,   0),
-            new SettingDef("LogRetentionDay",         "Hapus log lebih lama dari (hari, 0=jangan)", 30,  0),
+            new SettingDef("LogRetentionDay",         "Hapus log lebih lama dari (hari, 0=jangan)", 0,  0),
             new SettingDef("PlcConnectTimeoutMs",     "Timeout connect PLC (ms)",                 3000, 500),
             new SettingDef("PlcReadTimeoutMs",        "Timeout baca/tulis PLC (ms)",              3000, 500),
             new SettingDef("RetryDelaySec",           "Jeda retry setelah gagal/offline (detik)",   30,   1)
