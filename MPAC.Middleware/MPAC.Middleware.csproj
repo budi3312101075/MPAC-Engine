@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+    <ProjectGuid>{7D174DF4-ED96-427F-A367-92000385F255}</ProjectGuid>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>MPAC.Middleware</RootNamespace>
+    <AssemblyName>MPAC.Middleware</AssemblyName>
+    <TargetFrameworkVersion>v3.5</TargetFrameworkVersion>
+    <FileAlignment>512</FileAlignment>
+    <TargetFrameworkProfile />
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+    <OutputPath>bin\Debug\</OutputPath>
+    <DefineConstants>DEBUG;TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <DebugType>pdbonly</DebugType>
+    <Optimize>true</Optimize>
+    <OutputPath>bin\Release\</OutputPath>
+    <DefineConstants>TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Xml.Linq" />
+    <Reference Include="System.Data.DataSetExtensions" />
+    <Reference Include="System.Data" />
+    <Reference Include="System.Xml" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Security" />
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Config\AppSettings.cs" />
+    <Compile Include="Config\ConfigManager.cs" />
+    <Compile Include="Engine\Session.cs" />
+    <Compile Include="Engine\SyncEngine.cs" />
+    <Compile Include="Forms\LoginForm.cs" />
+    <Compile Include="Forms\LogForm.cs" />
+    <Compile Include="Forms\MachineForm.cs" />
+    <Compile Include="Forms\MainForm.cs" />
+    <Compile Include="Forms\ParameterForm.cs" />
+    <Compile Include="Forms\SettingsForm.cs" />
+	<Compile Include="Forms\Toast.cs" />
+    <Compile Include="Forms\Ui.cs" />
+    <Compile Include="Models\MachineLog.cs" />
+    <Compile Include="Models\MachineMaster.cs" />
+    <Compile Include="Models\MachineParameter.cs" />
+    <Compile Include="Models\MachineSummary.cs" />
+    <Compile Include="Models\ProcessUnit.cs" />
+    <Compile Include="Program.cs" />
+    <Compile Include="Properties\AssemblyInfo.cs" />
+    <Compile Include="Services\AuthService.cs" />
+    <Compile Include="Services\Db.cs" />
+    <Compile Include="Services\PlcClient.cs" />
+    <Compile Include="Services\SqlService.cs" />
+    <Compile Include="Services\TableEditor.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="App.config" />
+    <None Include="Database\Setup_MySQL.sql" />
+  </ItemGroup>
+  <ItemGroup />
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>

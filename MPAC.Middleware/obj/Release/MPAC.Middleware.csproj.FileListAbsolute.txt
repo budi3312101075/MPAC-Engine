@@ -1,0 +1,7 @@
+D:\Project\MPAC\MPAC.Middleware\bin\Release\MPAC.Middleware.exe.config
+D:\Project\MPAC\MPAC.Middleware\bin\Release\MPAC.Middleware.exe
+D:\Project\MPAC\MPAC.Middleware\bin\Release\MPAC.Middleware.pdb
+D:\Project\MPAC\MPAC.Middleware\obj\Release\MPAC.Middleware.csproj.AssemblyReference.cache
+D:\Project\MPAC\MPAC.Middleware\obj\Release\MPAC.Middleware.csproj.CoreCompileInputs.cache
+D:\Project\MPAC\MPAC.Middleware\obj\Release\MPAC.Middleware.exe
+D:\Project\MPAC\MPAC.Middleware\obj\Release\MPAC.Middleware.pdb
