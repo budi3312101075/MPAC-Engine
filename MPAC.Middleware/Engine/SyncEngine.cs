@@ -179,7 +179,7 @@ namespace MPAC.Middleware.Engine
         /// <returns>false jika PLC offline (komunikasi gagal).</returns>
         private static bool IsOutOfSpec(MachineParameter p, int value)
         {
-            return value < p.LowerLimit || value > p.UpperLimit;
+            return value < p.MinAllowed || value > p.MaxAllowed;     // lower_limit - tol .. upper_limit + tol
         }
 
         private bool SyncOne(ProcessUnit u, MachineParameter p)
@@ -203,7 +203,7 @@ namespace MPAC.Middleware.Engine
                     {
                         _sql.UpdateReadValue(p.Id, actual, SyncStatus.OutOfSpec);
                         Log(LogType.Info, u, p, p.ReadValue, actual,
-                            "Write OK, tapi Standard " + w + " di luar spec [" + p.LowerLimit + ".." + p.UpperLimit + "]");
+                            "Write OK, tapi Standard " + w + " di luar spec [" + p.MinAllowed + ".." + p.MaxAllowed + "]");
                     }
                     else
                     {
@@ -211,6 +211,12 @@ namespace MPAC.Middleware.Engine
                         Log(LogType.Success, u, p, p.ReadValue, actual, "Write + read-back OK");
                     }
                     _paramFail.Remove(p.Id);
+                }
+                else
+                {
+                    // PLC menjawab OK tapi nilai balik beda dari yang ditulis (mis. register dikunci / ditimpa ladder / DM salah).
+                    // Jangan dibiarkan PENDING: tandai ERROR + log, retry tiap RetryDelaySec (bukan tiap detik).
+                    FailParam(u, p, "Read-back " + actual + " tidak sama dengan Standard " + w + " (PLC menolak / menimpa nilai)", actual);
                 }
                 return true;
             }
@@ -239,8 +245,10 @@ namespace MPAC.Middleware.Engine
                 NextRetry = DateTime.Now.AddSeconds(_cfg.RetryDelaySec)
             };
 
-            if (!changed) return;                 // jangan spam log / DB
-            if (setStatus) _sql.SetStatus(p.Id, SyncStatus.Error);
+            // Status dipastikan ERROR walau pesannya sama (mis. setelah Push Standard men-set PENDING lagi).
+            if (setStatus && p.SyncStatus != SyncStatus.Error) _sql.SetStatus(p.Id, SyncStatus.Error);
+
+            if (!changed) return;                 // jangan spam log
             Log(LogType.Error, u, p, p.ReadValue, newValue, msg);
         }
 

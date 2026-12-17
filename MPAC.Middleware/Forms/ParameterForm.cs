@@ -11,11 +11,11 @@ using MPAC.Middleware.Services;
 namespace MPAC.Middleware.Forms
 {
     /// <summary>
-    /// Detail cell. Hanya kolom Standard yang bisa diubah; DM/Parameter/Min/Max read-only,
-    /// Type dan Active disembunyikan, baris tidak bisa ditambah atau dihapus dari form ini.
-    /// Mengubah Standard butuh login + alasan -> tercatat di history_parameter (siapa, kapan, old/new, alasan).
-    /// Actual/Status/Read Time live dari database.
-    /// Kolom tampil ikut disinkronkan dari database tiap 2 detik, selama user tidak sedang mengedit.
+    /// Detail cell. Hanya kolom Standard (parameter_machine.write_value) yang bisa diubah; DM/Parameter/Unit/Min/Max read-only,
+    /// baris tidak bisa ditambah atau dihapus dari form ini.
+    /// Mengubah Standard butuh login + alasan, lalu disimpan ATOMIK (write_value + PENDING + history_parameter dalam satu transaksi).
+    /// Actual/Status/Read Time live dari database. Kolom tampil disinkronkan dari database tiap 2 detik,
+    /// selama user tidak sedang mengedit.
     /// </summary>
     public class ParameterForm : Form
     {
@@ -24,7 +24,7 @@ namespace MPAC.Middleware.Forms
         private readonly string _processId;
         private readonly DataGridView _grid = Ui.Grid(false);
         private readonly Timer _timer = new Timer { Interval = 2000 };
-        private TableEditor _editor;
+        private DataTable _table;
         private Dictionary<string, MachineParameter> _live = new Dictionary<string, MachineParameter>();
         private bool _syncing;
 
@@ -32,7 +32,7 @@ namespace MPAC.Middleware.Forms
         {
             _sql = sql; _engine = engine; _processId = processId;
             Text = "Parameters - " + title;
-            Width = 1000; Height = 300;
+            Width = 1100; Height = 300;
             StartPosition = FormStartPosition.CenterParent;
 
             var bar = Ui.ButtonBar();
@@ -57,61 +57,91 @@ namespace MPAC.Middleware.Forms
             FormClosed += delegate { _timer.Stop(); _timer.Dispose(); };
         }
 
+        // ---------- tabel ----------
+        private static DataTable NewTable()
+        {
+            var t = new DataTable();
+            t.Columns.Add("id", typeof(string));
+            t.Columns.Add("dm_address", typeof(string));
+            t.Columns.Add("name", typeof(string));
+            t.Columns.Add("unit", typeof(string));
+            t.Columns.Add("write_value", typeof(int));      // Standard (boleh NULL)
+            t.Columns.Add("min_value", typeof(int));        // lower_limit - lower_tolerance
+            t.Columns.Add("max_value", typeof(int));        // upper_limit + upper_tolerance
+            return t;
+        }
+
+        private static void FillRow(DataRow r, MachineParameter p)
+        {
+            r["id"] = p.Id;
+            r["dm_address"] = p.DmAddress;
+            r["name"] = p.Name;
+            r["unit"] = p.Unit;
+            r["write_value"] = p.WriteValue.HasValue ? (object)p.WriteValue.Value : DBNull.Value;
+            r["min_value"] = p.MinAllowed;
+            r["max_value"] = p.MaxAllowed;
+        }
+
         private void LoadTable()
         {
             try
             {
-                _editor = _sql.Editor("parameter",
-                    @"SELECT id, id_process, dm_address, `name`, data_type, write_value, lower_limit, upper_limit, is_active,
-                             created_by, created_at, updated_by, updated_at
-                      FROM `parameter`
-                      WHERE id_process = @p AND deleted_at IS NULL
-                      ORDER BY dm_address", "@p", _processId);
+                List<MachineParameter> list = _sql.GetParameters(_processId);
+                _live = list.ToDictionary(p => p.Id);
+
+                _table = NewTable();
+                foreach (MachineParameter p in list)
+                {
+                    DataRow r = _table.NewRow();
+                    FillRow(r, p);
+                    _table.Rows.Add(r);
+                }
+                _table.AcceptChanges();                       // semua baris = Unchanged
 
                 Ui.ResetGrid(_grid);
-                _grid.DataSource = _editor.Table;
+                _grid.DataSource = _table;
 
                 // Tidak ada tambah / hapus baris dari form ini
                 _grid.AllowUserToAddRows = false;
                 _grid.AllowUserToDeleteRows = false;
 
-                // Kolom yang disembunyikan (data tetap dimuat)
-                foreach (string c in new[] { "id", "id_process", "created_by", "created_at", "updated_by", "updated_at",
-                                             "data_type", "is_active" })
-                    _grid.Columns[c].Visible = false;
+                _grid.Columns["id"].Visible = false;
 
                 _grid.Columns["dm_address"].HeaderText = "DM";
+                _grid.Columns["dm_address"].FillWeight = 70;
                 _grid.Columns["name"].HeaderText = "Parameter";
-                _grid.Columns["name"].FillWeight = 200;
+                _grid.Columns["name"].FillWeight = 160;
+                _grid.Columns["unit"].HeaderText = "Unit";
+                _grid.Columns["unit"].FillWeight = 150;
                 _grid.Columns["write_value"].HeaderText = "Standard";
-                _grid.Columns["lower_limit"].HeaderText = "Min";
-                _grid.Columns["upper_limit"].HeaderText = "Max";
+                _grid.Columns["min_value"].HeaderText = "Min";
+                _grid.Columns["max_value"].HeaderText = "Max";
 
                 // Hanya Standard yang bisa diedit
-                foreach (string c in new[] { "dm_address", "name", "lower_limit", "upper_limit" })
+                foreach (string c in new[] { "dm_address", "name", "unit", "min_value", "max_value" })
                 {
                     _grid.Columns[c].ReadOnly = true;
                     _grid.Columns[c].DefaultCellStyle.BackColor = Color.WhiteSmoke;
                 }
 
-                AddLiveColumn("colActual", "Actual");
-                AddLiveColumn("colStatus", "Status");
-                AddLiveColumn("colReadTime", "Read Time");
+                AddLiveColumn("colActual", "Actual", 70, 60);
+                AddLiveColumn("colStatus", "Status", 90, 90);
+                AddLiveColumn("colReadTime", "Read Time", 150, 100);    
                 int at = _grid.Columns["write_value"].DisplayIndex;
                 _grid.Columns["colActual"].DisplayIndex = at + 1;
                 _grid.Columns["colStatus"].DisplayIndex = at + 2;
                 _grid.Columns["colReadTime"].DisplayIndex = at + 3;
 
-                RefreshLive();
+                _grid.Invalidate();
             }
             catch (Exception ex) { Ui.Error(this, ex); }
         }
 
-        private void AddLiveColumn(string name, string header)
+        private void AddLiveColumn(string name, string header, int weight, int minWidth)
         {
             _grid.Columns.Add(new DataGridViewTextBoxColumn
             {
-                Name = name, HeaderText = header, ReadOnly = true, FillWeight = 80,
+                Name = name, HeaderText = header, ReadOnly = true, FillWeight = weight, MinimumWidth = minWidth,
                 DefaultCellStyle = { BackColor = Color.WhiteSmoke }
             });
         }
@@ -120,7 +150,8 @@ namespace MPAC.Middleware.Forms
         {
             try
             {
-                _live = _sql.GetParameters(_processId).ToDictionary(p => p.Id);
+                List<MachineParameter> list = _sql.GetParameters(_processId);
+                _live = list.ToDictionary(p => p.Id);
                 SyncGridFromLive();
                 _grid.Invalidate();
             }
@@ -128,16 +159,15 @@ namespace MPAC.Middleware.Forms
         }
 
         /// <summary>
-        /// Salin DM/Nama/Type/Standard/Min/Max/Active terbaru dari DB ke grid.
+        /// Salin DM/Nama/Unit/Standard/Min/Max terbaru dari DB ke grid.
         /// Dilewati kalau user sedang mengetik atau ada perubahan yang belum disimpan, supaya ketikan tidak tertimpa.
         /// </summary>
         private void SyncGridFromLive()
         {
-            if (_syncing || _editor == null) return;
+            if (_syncing || _table == null) return;
             if (_grid.IsCurrentCellInEditMode) return;            // user sedang mengetik
 
-            DataTable t = _editor.Table;
-            foreach (DataRow r in t.Rows)
+            foreach (DataRow r in _table.Rows)
                 if (r.RowState != DataRowState.Unchanged) return; // ada perubahan belum disimpan: jangan ditimpa
 
             _syncing = true;
@@ -145,14 +175,14 @@ namespace MPAC.Middleware.Forms
             {
                 // Baris ditambah / dihapus dari luar -> muat ulang penuh
                 var tableIds = new HashSet<string>();
-                foreach (DataRow r in t.Rows) tableIds.Add(r["id"].ToString());
+                foreach (DataRow r in _table.Rows) tableIds.Add(r["id"].ToString());
                 if (tableIds.Count != _live.Count || _live.Keys.Any(k => !tableIds.Contains(k)))
                 {
                     LoadTable();
                     return;
                 }
 
-                foreach (DataRow r in t.Rows)
+                foreach (DataRow r in _table.Rows)
                 {
                     MachineParameter p;
                     if (!_live.TryGetValue(r["id"].ToString(), out p)) continue;
@@ -160,17 +190,10 @@ namespace MPAC.Middleware.Forms
                     bool changed = false;
                     changed |= SetIfDiff(r, "dm_address", p.DmAddress);
                     changed |= SetIfDiff(r, "name", p.Name);
-                    changed |= SetIfDiff(r, "data_type", p.DataType);
+                    changed |= SetIfDiff(r, "unit", p.Unit);
                     changed |= SetIfDiff(r, "write_value", p.WriteValue.HasValue ? (object)p.WriteValue.Value : DBNull.Value);
-                    changed |= SetIfDiff(r, "lower_limit", p.LowerLimit);
-                    changed |= SetIfDiff(r, "upper_limit", p.UpperLimit);
-
-                    bool curActive = !r.IsNull("is_active") && Convert.ToBoolean(r["is_active"]);
-                    if (curActive != p.IsActive)
-                    {
-                        r["is_active"] = Convert.ChangeType(p.IsActive ? 1 : 0, t.Columns["is_active"].DataType);
-                        changed = true;
-                    }
+                    changed |= SetIfDiff(r, "min_value", p.MinAllowed);
+                    changed |= SetIfDiff(r, "max_value", p.MaxAllowed);
 
                     if (changed) r.AcceptChanges();               // ini nilai dari DB, bukan edit user
                 }
@@ -218,66 +241,56 @@ namespace MPAC.Middleware.Forms
         }
 
         // ---------- actions ----------
-        private class Change { public string Id; public int? Old; public int New; }
-
         private void OnSave(object s, EventArgs e)
-{
-    bool saved = false;
-    bool loggedIn = false;
-    try
-    {
-        Ui.Commit(this, _grid, _editor.Table);
-        DataTable t = _editor.Table;
-
-        // Standard yang berubah -> perlu alasan + history
-        var changes = new List<Change>();
-        foreach (DataRow r in t.Rows)
         {
-            if (r.RowState != DataRowState.Modified) continue;
-            int? o = Ui.ToInt(r["write_value", DataRowVersion.Original]);
-            int? n = Ui.ToInt(r["write_value", DataRowVersion.Current]);
-            if (n != null && o != n) changes.Add(new Change { Id = r["id"].ToString(), Old = o, New = n.Value });
+            bool saved = false;
+            bool loggedIn = false;
+            try
+            {
+                Ui.Commit(this, _grid, _table);
+
+                // Standard yang berubah -> perlu alasan + history
+                var changes = new List<StandardChange>();
+                foreach (DataRow r in _table.Rows)
+                {
+                    if (r.RowState != DataRowState.Modified) continue;
+                    int? o = Ui.ToInt(r["write_value", DataRowVersion.Original]);
+                    int? n = Ui.ToInt(r["write_value", DataRowVersion.Current]);
+                    if (n != null && o != n) changes.Add(new StandardChange { Id = r["id"].ToString(), Old = o, New = n.Value });
+                }
+
+                if (changes.Count == 0)
+                {
+                    Toast.Error(this, "Tidak ada perubahan Standard untuk disimpan.");
+                    return;                                   // belum login, tidak ada sesi yang perlu dihapus
+                }
+
+                // Semua pengecekan lolos -> baru minta login
+                if (!Ui.RequireLogin(this)) return;
+                loggedIn = true;
+
+                string user = Session.Username;
+                if (user == null) throw new Exception("Sesi login berakhir. Login ulang lalu Save lagi.");
+
+                string reason = Ui.Prompt(this, "Alasan perubahan Standard", "Alasan perubahan (wajib, masuk history):");
+                if (string.IsNullOrEmpty(reason)) { MessageBox.Show(this, "Dibatalkan: alasan wajib diisi."); return; }
+
+                // Satu transaksi: write_value + write_time + PENDING + updated_by + history. Gagal = rollback semua.
+                _sql.SaveStandard(changes, reason, user);
+                saved = true;
+            }
+            catch (Exception ex) { Ui.Error(this, ex); }
+            finally
+            {
+                if (loggedIn) Session.Logout();               // sesi selalu dihapus setelah login, apa pun hasilnya
+            }
+
+            if (saved)
+            {
+                LoadTable();                                  // data sudah masuk DB -> grid selalu disegarkan dari DB
+                Toast.Success(this, "Parameter berhasil disimpan.");
+            }
         }
-
-        if (changes.Count == 0)
-        {
-            Toast.Error(this, "Tidak ada perubahan Standard untuk disimpan.");
-            return;                                   // belum login, tidak ada sesi yang perlu dihapus
-        }
-
-        // Semua pengecekan lolos -> baru minta login
-        if (!Ui.RequireLogin(this)) return;
-        loggedIn = true;
-
-        string user = Session.Username;
-        if (user == null) throw new Exception("Sesi login berakhir. Login ulang lalu Save lagi.");
-
-        string reason = Ui.Prompt(this, "Alasan perubahan Standard", "Alasan perubahan (wajib, masuk history):");
-        if (string.IsNullOrEmpty(reason)) { MessageBox.Show(this, "Dibatalkan: alasan wajib diisi."); return; }
-
-        Ui.StampAudit(t, user, _sql.ServerNow());
-        _editor.Save();
-        saved = true;
-
-        foreach (Change c in changes)
-        {
-            _sql.UpdateWriteValue(c.Id, c.New, user);                 // write_time + PENDING -> engine push
-            _sql.InsertHistory(c.Id, c.Old, c.New, reason, user);
-        }
-    }
-    catch (Exception ex) { Ui.Error(this, ex); }
-    finally
-    {
-        if (loggedIn) Session.Logout();               // sesi selalu dihapus setelah login, apa pun hasilnya
-    }
-
-    if (saved)
-    {
-        LoadTable();                                  // data sudah masuk DB -> grid selalu disegarkan dari DB
-        Toast.Success(this, "Parameter berhasil disimpan.");
-    }
-}
-
 
         private List<string> SelectedIds()
         {
@@ -289,24 +302,24 @@ namespace MPAC.Middleware.Forms
         }
 
         private void OnPush(object s, EventArgs e)
-{
-    List<string> ids = SelectedIds();
-    if (ids.Count == 0)
-    {
-        Toast.Error(this, "Pilih dulu parameter yang mau di-push.");
-        return;                                       // belum login
-    }
+        {
+            List<string> ids = SelectedIds();
+            if (ids.Count == 0)
+            {
+                Toast.Error(this, "Pilih dulu parameter yang mau di-push.");
+                return;                                       // belum login
+            }
 
-    if (!Ui.RequireLogin(this)) return;
-    try
-    {
-        string user = Session.Username;
-        foreach (string id in ids) _sql.MarkPending(id, user);
-        RefreshLive();
-        Toast.Success(this, ids.Count + " parameter dikirim ulang ke PLC (PENDING).");
-    }
-    catch (Exception ex) { Ui.Error(this, ex); }
-    finally { Session.Logout(); }                     // sesi tidak disimpan
-}
+            if (!Ui.RequireLogin(this)) return;
+            try
+            {
+                string user = Session.Username;
+                foreach (string id in ids) _sql.MarkPending(id, user);
+                RefreshLive();
+                Toast.Success(this, ids.Count + " parameter dikirim ulang ke PLC (PENDING).");
+            }
+            catch (Exception ex) { Ui.Error(this, ex); }
+            finally { Session.Logout(); }                     // sesi tidak disimpan
+        }
     }
 }

@@ -6,7 +6,15 @@ using MPAC.Middleware.Models;
 
 namespace MPAC.Middleware.Services
 {
-    /// <summary>Semua akses database MySQL (schema: machine_master, process, parameter, machine_log, history_parameter).</summary>
+    /// <summary>Satu perubahan Standard (old -> new) untuk SaveStandard.</summary>
+    public class StandardChange
+    {
+        public string Id;      // parameter.id
+        public int? Old;
+        public int New;
+    }
+
+    /// <summary>Semua akses database MySQL (schema: machine_master, process, parameter, parameter_machine, machine_log, history_parameter).</summary>
     public class SqlService
     {
         private readonly string _cs;
@@ -19,10 +27,16 @@ namespace MPAC.Middleware.Services
         public string MasterId { get; set; }
 
         // ---------- helpers ----------
+        // parameter (pa) 1:1 parameter_machine (pm). Id yang dipakai di seluruh aplikasi = pa.id.
         private const string ParamCols =
-            @"pa.id, pa.id_process, pa.dm_address, pa.`name`, pa.data_type,
-              pa.write_value, pa.write_time, pa.read_value, pa.read_time, pa.verification_time,
-              pa.lower_limit, pa.upper_limit, pa.sync_status, pa.is_active";
+            @"pa.id, pa.id_process, pm.dm_address, pa.`name`, pa.unit, pm.data_type,
+              pm.write_value, pm.write_time, pm.read_value, pm.read_time, pm.verification_time,
+              pm.lower_limit, pm.lower_tolerance, pm.upper_limit, pm.upper_tolerance,
+              pm.sync_status, pa.is_active";
+
+        private const string ParamFrom =
+            @"FROM `parameter` pa
+              JOIN parameter_machine pm ON pm.id_parameter = pa.id";
 
         private static int? NInt(object o) { return o == null || o == DBNull.Value ? (int?)null : Convert.ToInt32(o); }
         private static DateTime? NDate(object o) { return o == null || o == DBNull.Value ? (DateTime?)null : Convert.ToDateTime(o); }
@@ -104,6 +118,7 @@ namespace MPAC.Middleware.Services
                 ProcessId = Str(r["id_process"]),
                 DmAddress = Str(r["dm_address"]),
                 Name = Str(r["name"]),
+                Unit = Str(r["unit"]),
                 DataType = Str(r["data_type"]),
                 WriteValue = NInt(r["write_value"]),
                 WriteTime = NDate(r["write_time"]),
@@ -111,7 +126,9 @@ namespace MPAC.Middleware.Services
                 ReadTime = NDate(r["read_time"]),
                 VerificationTime = NDate(r["verification_time"]),
                 LowerLimit = NInt(r["lower_limit"]) ?? 0,
+                LowerTolerance = NInt(r["lower_tolerance"]) ?? 0,
                 UpperLimit = NInt(r["upper_limit"]) ?? 65535,
+                UpperTolerance = NInt(r["upper_tolerance"]) ?? 0,
                 SyncStatus = Str(r["sync_status"]),
                 IsActive = Convert.ToBoolean(r["is_active"])
             };
@@ -162,16 +179,17 @@ namespace MPAC.Middleware.Services
             const string sql = @"
             SELECT p.id, m.model, m.line, m.`process` AS process_name, p.cell, p.ip_address, p.port_number, p.is_active,
                 COUNT(pa.id) AS total,
-                COALESCE(SUM(CASE WHEN pa.sync_status = 'SYNC'     THEN 1 ELSE 0 END),0) AS sync_cnt,
-                COALESCE(SUM(CASE WHEN pa.sync_status = 'PENDING'  THEN 1 ELSE 0 END),0) AS pending_cnt,
-                COALESCE(SUM(CASE WHEN pa.sync_status = 'ERROR'    THEN 1 ELSE 0 END),0) AS error_cnt,
-                COALESCE(SUM(CASE WHEN pa.sync_status = 'ABNORMAL' THEN 1 ELSE 0 END),0) AS abnormal_cnt,
-                COALESCE(SUM(CASE WHEN pa.sync_status = 'OUT_OF_SPEC' THEN 1 ELSE 0 END),0) AS oos_cnt,
-                COALESCE(SUM(CASE WHEN pa.id IS NOT NULL AND (pa.sync_status IS NULL OR pa.sync_status = 'UNSET') THEN 1 ELSE 0 END),0) AS unset_cnt,
-                MAX(pa.read_time) AS last_update
+                COALESCE(SUM(CASE WHEN pm.sync_status = 'SYNC'     THEN 1 ELSE 0 END),0) AS sync_cnt,
+                COALESCE(SUM(CASE WHEN pm.sync_status = 'PENDING'  THEN 1 ELSE 0 END),0) AS pending_cnt,
+                COALESCE(SUM(CASE WHEN pm.sync_status = 'ERROR'    THEN 1 ELSE 0 END),0) AS error_cnt,
+                COALESCE(SUM(CASE WHEN pm.sync_status = 'ABNORMAL' THEN 1 ELSE 0 END),0) AS abnormal_cnt,
+                COALESCE(SUM(CASE WHEN pm.sync_status = 'OUT_OF_SPEC' THEN 1 ELSE 0 END),0) AS oos_cnt,
+                COALESCE(SUM(CASE WHEN pa.id IS NOT NULL AND (pm.sync_status IS NULL OR pm.sync_status = 'UNSET') THEN 1 ELSE 0 END),0) AS unset_cnt,
+                MAX(pm.read_time) AS last_update
             FROM `process` p
             LEFT JOIN machine_master m ON m.id = p.id_machine_master
             LEFT JOIN `parameter` pa ON pa.id_process = p.id AND pa.is_active = 1 AND pa.deleted_at IS NULL
+            LEFT JOIN parameter_machine pm ON pm.id_parameter = pa.id
             WHERE p.id_machine_master = @m
             GROUP BY p.id, m.model, m.line, m.`process`, p.cell, p.ip_address, p.port_number, p.is_active
             ORDER BY m.model, m.line, p.cell";
@@ -202,13 +220,13 @@ namespace MPAC.Middleware.Services
         // parameter yang sudah dihapus tidak tampil, tidak diverifikasi, dan tidak ditulis ke PLC.
         public List<MachineParameter> GetParameters(string processId)
         {
-            return Query("SELECT " + ParamCols + " FROM `parameter` pa WHERE pa.id_process = @p AND pa.deleted_at IS NULL ORDER BY pa.dm_address",
+            return Query("SELECT " + ParamCols + " " + ParamFrom + " WHERE pa.id_process = @p AND pa.deleted_at IS NULL ORDER BY pm.dm_address",
                 MapParameter, "@p", processId);
         }
 
         public MachineParameter GetParameterById(string id)
         {
-            List<MachineParameter> l = Query("SELECT " + ParamCols + " FROM `parameter` pa WHERE pa.id = @id AND pa.deleted_at IS NULL",
+            List<MachineParameter> l = Query("SELECT " + ParamCols + " " + ParamFrom + " WHERE pa.id = @id AND pa.deleted_at IS NULL",
                 MapParameter, "@id", id);
             return l.Count > 0 ? l[0] : null;
         }
@@ -224,47 +242,100 @@ namespace MPAC.Middleware.Services
         {
             return Query(@"
             SELECT " + ParamCols + @"
-            FROM `parameter` pa
+            " + ParamFrom + @"
             JOIN `process` p ON p.id = pa.id_process
             WHERE p.id_machine_master = @m AND p.is_active = 1 AND pa.is_active = 1 AND pa.deleted_at IS NULL
-            AND pa.write_value IS NOT NULL
-            AND ( pa.sync_status = 'PENDING'
-                    OR pa.read_value IS NULL
-                    OR (pa.write_value <> pa.read_value AND (pa.read_time IS NULL OR pa.write_time > pa.read_time)) )
-            ORDER BY pa.id_process, pa.dm_address", MapParameter, "@m", MasterId);
+            AND pm.write_value IS NOT NULL
+            AND ( pm.sync_status = 'PENDING'
+                    OR pm.read_value IS NULL
+                    OR (pm.write_value <> pm.read_value AND (pm.read_time IS NULL OR pm.write_time > pm.read_time)) )
+            ORDER BY pa.id_process, pm.dm_address", MapParameter, "@m", MasterId);
         }
 
         /// <summary>Standard diubah manusia (UI/website): tandai PENDING + audit updated_by.</summary>
         public void UpdateWriteValue(string id, int value, string user)
         {
-            Exec(@"UPDATE `parameter`
+            Exec(@"UPDATE parameter_machine
                    SET write_value=@v, write_time=NOW(), sync_status='PENDING', updated_by=@u, updated_at=NOW()
-                   WHERE id=@id", "@v", value, "@u", user, "@id", id);
+                   WHERE id_parameter=@id", "@v", value, "@u", user, "@id", id);
+        }
+
+        /// <summary>
+        /// Simpan perubahan Standard secara ATOMIK (satu transaksi): write_value + write_time + PENDING + updated_by
+        /// dan history_parameter. Salah satu gagal = rollback semua, jadi tidak ada perubahan yang diam-diam tidak ter-push.
+        /// </summary>
+        public void SaveStandard(List<StandardChange> changes, string reason, string user)
+        {
+            if (changes == null || changes.Count == 0) return;
+
+            using (DbConnection c = Db.Connect(_cs))
+            {
+                // START TRANSACTION lewat SQL biasa (bukan MySqlTransaction): hindari bug driver 6.x, sama seperti TableEditor.
+                RunOn(c, "START TRANSACTION");
+                try
+                {
+                    foreach (StandardChange ch in changes)
+                    {
+                        int n = RunOn(c,
+                            @"UPDATE parameter_machine pm
+                              JOIN `parameter` pa ON pa.id = pm.id_parameter
+                              SET pm.write_value=@v, pm.write_time=NOW(), pm.sync_status='PENDING',
+                                  pm.updated_by=@u, pm.updated_at=NOW()
+                              WHERE pm.id_parameter=@id AND pa.deleted_at IS NULL",
+                            "@v", ch.New, "@u", user, "@id", ch.Id);
+                        if (n == 0)
+                            throw new Exception("Parameter tidak ditemukan atau sudah dihapus (id " + ch.Id + "). Tidak ada perubahan yang disimpan.");
+
+                        RunOn(c,
+                            @"INSERT INTO history_parameter (id, reason, old_value, new_value, id_parameter, created_by, created_at)
+                              VALUES (@hid, @r, @o, @n, @p, @u, NOW())",
+                            "@hid", NewId(), "@r", reason, "@o", ch.Old, "@n", ch.New, "@p", ch.Id, "@u", user);
+                    }
+                    RunOn(c, "COMMIT");
+                }
+                catch
+                {
+                    try { RunOn(c, "ROLLBACK"); } catch { }
+                    throw;
+                }
+            }
+        }
+
+        private static int RunOn(DbConnection c, string sql, params object[] kv)
+        {
+            using (DbCommand cmd = c.CreateCommand())
+            {
+                cmd.CommandText = sql;
+                Db.AddParams(cmd, kv);
+                return cmd.ExecuteNonQuery();
+            }
         }
 
         // Update oleh engine: tidak menyentuh updated_by / updated_at (itu jejak perubahan manusia).
         public void UpdateReadValue(string id, int readValue, string status)
         {
-            Exec("UPDATE `parameter` SET read_value=@v, read_time=NOW(), sync_status=@s WHERE id=@id",
+            Exec("UPDATE parameter_machine SET read_value=@v, read_time=NOW(), sync_status=@s WHERE id_parameter=@id",
                 "@v", readValue, "@s", status, "@id", id);
         }
 
         public void UpdateVerification(string id, int readValue, string status)
         {
-            Exec("UPDATE `parameter` SET read_value=@v, read_time=NOW(), verification_time=NOW(), sync_status=@s WHERE id=@id",
+            Exec("UPDATE parameter_machine SET read_value=@v, read_time=NOW(), verification_time=NOW(), sync_status=@s WHERE id_parameter=@id",
                 "@v", readValue, "@s", status, "@id", id);
         }
 
         public void SetStatus(string id, string status)
         {
-            Exec("UPDATE `parameter` SET sync_status=@s WHERE id=@id", "@s", status, "@id", id);
+            Exec("UPDATE parameter_machine SET sync_status=@s WHERE id_parameter=@id", "@s", status, "@id", id);
         }
 
         /// <summary>Paksa engine menulis ulang standard ke PLC (restore dari ABNORMAL/ERROR).</summary>
         public void MarkPending(string id, string user)
         {
-            Exec(@"UPDATE `parameter` SET sync_status='PENDING', write_time=NOW(), updated_by=@u, updated_at=NOW()
-                   WHERE id=@id AND write_value IS NOT NULL AND deleted_at IS NULL", "@u", user, "@id", id);
+            Exec(@"UPDATE parameter_machine pm
+                   JOIN `parameter` pa ON pa.id = pm.id_parameter
+                   SET pm.sync_status='PENDING', pm.write_time=NOW(), pm.updated_by=@u, pm.updated_at=NOW()
+                   WHERE pm.id_parameter=@id AND pm.write_value IS NOT NULL AND pa.deleted_at IS NULL", "@u", user, "@id", id);
         }
 
         /// <summary>Jadikan nilai aktual PLC sebagai standard (onboarding parameter lama) + catat history.</summary>
@@ -273,9 +344,9 @@ namespace MPAC.Middleware.Services
             MachineParameter p = GetParameterById(id);
             if (p == null || p.ReadValue == null) return;
 
-            Exec(@"UPDATE `parameter`
+            Exec(@"UPDATE parameter_machine
                    SET write_value=read_value, write_time=NOW(), sync_status='SYNC', updated_by=@u, updated_at=NOW()
-                   WHERE id=@id", "@u", user, "@id", id);
+                   WHERE id_parameter=@id", "@u", user, "@id", id);
             InsertHistory(id, p.WriteValue, p.ReadValue, "Nilai aktual PLC dijadikan standard", user);
         }
 
@@ -303,10 +374,11 @@ namespace MPAC.Middleware.Services
         public DataTable GetLogs(string masterId, string logType, int top)
         {
             return Table(@"
-            SELECT l.dc_date, m.model, m.line, pa.dm_address, l.log_type, l.old_value, l.new_value, l.message
+            SELECT l.dc_date, m.model, m.line, pm.dm_address, l.log_type, l.old_value, l.new_value, l.message
             FROM machine_log l
             LEFT JOIN machine_master m ON m.id = l.id_machine_master
             LEFT JOIN `parameter` pa ON pa.id = l.id_parameter
+            LEFT JOIN parameter_machine pm ON pm.id_parameter = pa.id
             WHERE (@mid IS NULL OR l.id_machine_master = @mid) AND (@type IS NULL OR l.log_type = @type)
             ORDER BY l.dc_date DESC
             LIMIT " + top, "@mid", masterId, "@type", logType);
