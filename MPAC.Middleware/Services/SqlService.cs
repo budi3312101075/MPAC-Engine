@@ -160,21 +160,21 @@ namespace MPAC.Middleware.Services
         {
             // Parameter yang sudah di-soft-delete (deleted_at terisi) tidak ikut dihitung.
             const string sql = @"
-SELECT p.id, m.model, m.line, m.`process` AS process_name, p.cell, p.ip_address, p.port_number, p.is_active,
-       COUNT(pa.id) AS total,
-       COALESCE(SUM(CASE WHEN pa.sync_status = 'SYNC'     THEN 1 ELSE 0 END),0) AS sync_cnt,
-       COALESCE(SUM(CASE WHEN pa.sync_status = 'PENDING'  THEN 1 ELSE 0 END),0) AS pending_cnt,
-       COALESCE(SUM(CASE WHEN pa.sync_status = 'ERROR'    THEN 1 ELSE 0 END),0) AS error_cnt,
-       COALESCE(SUM(CASE WHEN pa.sync_status = 'ABNORMAL' THEN 1 ELSE 0 END),0) AS abnormal_cnt,
-       COALESCE(SUM(CASE WHEN pa.sync_status = 'OUT_OF_SPEC' THEN 1 ELSE 0 END),0) AS oos_cnt,
-       COALESCE(SUM(CASE WHEN pa.id IS NOT NULL AND (pa.sync_status IS NULL OR pa.sync_status = 'UNSET') THEN 1 ELSE 0 END),0) AS unset_cnt,
-       MAX(pa.read_time) AS last_update
-FROM `process` p
-LEFT JOIN machine_master m ON m.id = p.id_machine_master
-LEFT JOIN `parameter` pa ON pa.id_process = p.id AND pa.is_active = 1 AND pa.deleted_at IS NULL
-WHERE p.id_machine_master = @m
-GROUP BY p.id, m.model, m.line, m.`process`, p.cell, p.ip_address, p.port_number, p.is_active
-ORDER BY m.model, m.line, p.cell";
+            SELECT p.id, m.model, m.line, m.`process` AS process_name, p.cell, p.ip_address, p.port_number, p.is_active,
+                COUNT(pa.id) AS total,
+                COALESCE(SUM(CASE WHEN pa.sync_status = 'SYNC'     THEN 1 ELSE 0 END),0) AS sync_cnt,
+                COALESCE(SUM(CASE WHEN pa.sync_status = 'PENDING'  THEN 1 ELSE 0 END),0) AS pending_cnt,
+                COALESCE(SUM(CASE WHEN pa.sync_status = 'ERROR'    THEN 1 ELSE 0 END),0) AS error_cnt,
+                COALESCE(SUM(CASE WHEN pa.sync_status = 'ABNORMAL' THEN 1 ELSE 0 END),0) AS abnormal_cnt,
+                COALESCE(SUM(CASE WHEN pa.sync_status = 'OUT_OF_SPEC' THEN 1 ELSE 0 END),0) AS oos_cnt,
+                COALESCE(SUM(CASE WHEN pa.id IS NOT NULL AND (pa.sync_status IS NULL OR pa.sync_status = 'UNSET') THEN 1 ELSE 0 END),0) AS unset_cnt,
+                MAX(pa.read_time) AS last_update
+            FROM `process` p
+            LEFT JOIN machine_master m ON m.id = p.id_machine_master
+            LEFT JOIN `parameter` pa ON pa.id_process = p.id AND pa.is_active = 1 AND pa.deleted_at IS NULL
+            WHERE p.id_machine_master = @m
+            GROUP BY p.id, m.model, m.line, m.`process`, p.cell, p.ip_address, p.port_number, p.is_active
+            ORDER BY m.model, m.line, p.cell";
 
             return Query(sql, r => new MachineSummary
             {
@@ -223,15 +223,15 @@ ORDER BY m.model, m.line, p.cell";
         public List<MachineParameter> GetPendingParameters()
         {
             return Query(@"
-SELECT " + ParamCols + @"
-FROM `parameter` pa
-JOIN `process` p ON p.id = pa.id_process
-WHERE p.id_machine_master = @m AND p.is_active = 1 AND pa.is_active = 1 AND pa.deleted_at IS NULL
-  AND pa.write_value IS NOT NULL
-  AND ( pa.sync_status = 'PENDING'
-        OR pa.read_value IS NULL
-        OR (pa.write_value <> pa.read_value AND (pa.read_time IS NULL OR pa.write_time > pa.read_time)) )
-ORDER BY pa.id_process, pa.dm_address", MapParameter, "@m", MasterId);
+            SELECT " + ParamCols + @"
+            FROM `parameter` pa
+            JOIN `process` p ON p.id = pa.id_process
+            WHERE p.id_machine_master = @m AND p.is_active = 1 AND pa.is_active = 1 AND pa.deleted_at IS NULL
+            AND pa.write_value IS NOT NULL
+            AND ( pa.sync_status = 'PENDING'
+                    OR pa.read_value IS NULL
+                    OR (pa.write_value <> pa.read_value AND (pa.read_time IS NULL OR pa.write_time > pa.read_time)) )
+            ORDER BY pa.id_process, pa.dm_address", MapParameter, "@m", MasterId);
         }
 
         /// <summary>Standard diubah manusia (UI/website): tandai PENDING + audit updated_by.</summary>
@@ -303,19 +303,27 @@ ORDER BY pa.id_process, pa.dm_address", MapParameter, "@m", MasterId);
         public DataTable GetLogs(string masterId, string logType, int top)
         {
             return Table(@"
-SELECT l.dc_date, m.model, m.line, pa.dm_address, l.log_type, l.old_value, l.new_value, l.message
-FROM machine_log l
-LEFT JOIN machine_master m ON m.id = l.id_machine_master
-LEFT JOIN `parameter` pa ON pa.id = l.id_parameter
-WHERE (@mid IS NULL OR l.id_machine_master = @mid) AND (@type IS NULL OR l.log_type = @type)
-ORDER BY l.dc_date DESC
-LIMIT " + top, "@mid", masterId, "@type", logType);
+            SELECT l.dc_date, m.model, m.line, pa.dm_address, l.log_type, l.old_value, l.new_value, l.message
+            FROM machine_log l
+            LEFT JOIN machine_master m ON m.id = l.id_machine_master
+            LEFT JOIN `parameter` pa ON pa.id = l.id_parameter
+            WHERE (@mid IS NULL OR l.id_machine_master = @mid) AND (@type IS NULL OR l.log_type = @type)
+            ORDER BY l.dc_date DESC
+            LIMIT " + top, "@mid", masterId, "@type", logType);
         }
 
         public void CleanupLogs(int retentionDays)
         {
             if (retentionDays <= 0) return;
             Exec("DELETE FROM machine_log WHERE dc_date < DATE_SUB(NOW(), INTERVAL @d DAY)", "@d", retentionDays);
+        }
+
+        /// <summary>Heartbeat: tandai aplikasi (machine_master milik aplikasi ini) masih hidup.
+        /// Sengaja tidak menyentuh updated_by / updated_at.</summary>
+        public void UpdateLastSeen()
+        {
+            if (string.IsNullOrEmpty(MasterId)) return;
+            Exec("UPDATE machine_master SET last_seen=NOW() WHERE id=@id", "@id", MasterId);
         }
     }
 }

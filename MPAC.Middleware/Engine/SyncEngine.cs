@@ -40,6 +40,7 @@ namespace MPAC.Middleware.Engine
         private volatile bool _reloadRequested = true;
         private DateTime _lastVerify = DateTime.MinValue;
         private DateTime _lastCleanup = DateTime.MinValue;
+        private DateTime _lastHeartbeatSlot = DateTime.MinValue;
 
         public SyncEngine(SqlService sql, ConfigManager config)
         {
@@ -57,6 +58,7 @@ namespace MPAC.Middleware.Engine
             if (IsRunning) return;
             _stopSignal.Reset();
             _lastVerify = DateTime.MinValue;      // verifikasi langsung saat start
+            _lastHeartbeatSlot = DateTime.MinValue;
             _reloadRequested = true;
             _thread = new Thread(Run) { IsBackground = true, Name = "SyncEngine" };
             _thread.Start();
@@ -110,8 +112,25 @@ namespace MPAC.Middleware.Engine
             }
         }
 
+        /// <summary>Bulatkan ke bawah per 10 menit: 09:06 -> 09:00, 09:13 -> 09:10.</summary>
+        private static DateTime HeartbeatSlot(DateTime now)
+        {
+            return new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute / 10 * 10, 0);
+        }
+
         private void Tick()
         {
+            DateTime slot = HeartbeatSlot(DateTime.Now);
+            if (slot != _lastHeartbeatSlot)
+            {
+                try
+                {
+                    _sql.UpdateLastSeen();
+                    _lastHeartbeatSlot = slot;     
+                }
+                catch { /* heartbeat tidak boleh menghalangi sync */ }
+            }
+
             if (_reloadRequested)
             {
                 _reloadRequested = false;
