@@ -267,6 +267,8 @@ namespace MPAC.Middleware.Services
         public void SaveStandard(List<StandardChange> changes, string reason, string user)
         {
             if (changes == null || changes.Count == 0) return;
+            if (reason != null && reason.Length > 200)
+                throw new Exception("Alasan maksimal 200 karakter.");
 
             using (DbConnection c = Db.Connect(_cs))
             {
@@ -287,8 +289,8 @@ namespace MPAC.Middleware.Services
                             throw new Exception("Parameter tidak ditemukan atau sudah dihapus (id " + ch.Id + "). Tidak ada perubahan yang disimpan.");
 
                         RunOn(c,
-                            @"INSERT INTO history_parameter (id, reason, old_value, new_value, id_parameter, created_by, created_at)
-                              VALUES (@hid, @r, @o, @n, @p, @u, NOW())",
+                            @"INSERT INTO history_parameter (id, reason, field_name, old_value, new_value, id_parameter, created_by, created_at)
+                              VALUES (@hid, @r, 'write_value', @o, @n, @p, @u, NOW())",
                             "@hid", NewId(), "@r", reason, "@o", ch.Old, "@n", ch.New, "@p", ch.Id, "@u", user);
                     }
                     RunOn(c, "COMMIT");
@@ -353,8 +355,8 @@ namespace MPAC.Middleware.Services
         // ---------- history & log ----------
         public void InsertHistory(string parameterId, int? oldValue, int? newValue, string reason, string user)
         {
-            Exec(@"INSERT INTO history_parameter (id, reason, old_value, new_value, id_parameter, created_by, created_at)
-                   VALUES (@id, @r, @o, @n, @p, @u, NOW())",
+            Exec(@"INSERT INTO history_parameter (id, reason, field_name, old_value, new_value, id_parameter, created_by, created_at)
+                   VALUES (@id, @r, 'write_value', @o, @n, @p, @u, NOW())",
                 "@id", NewId(), "@r", reason, "@o", oldValue, "@n", newValue, "@p", parameterId, "@u", user);
         }
 
@@ -370,17 +372,36 @@ namespace MPAC.Middleware.Services
                 "@p", string.IsNullOrEmpty(l.ParameterId) ? null : l.ParameterId);
         }
 
+        // Gabungan machine_log (kejadian engine) + history_parameter (perubahan oleh user, log_type = CHANGE).
         // Sengaja TIDAK memfilter deleted_at: log lama parameter yang sudah dihapus tetap terbaca.
         public DataTable GetLogs(string masterId, string logType, int top)
         {
             return Table(@"
-            SELECT l.dc_date, m.model, m.line, pm.dm_address, l.log_type, l.old_value, l.new_value, l.message
-            FROM machine_log l
-            LEFT JOIN machine_master m ON m.id = l.id_machine_master
-            LEFT JOIN `parameter` pa ON pa.id = l.id_parameter
-            LEFT JOIN parameter_machine pm ON pm.id_parameter = pa.id
-            WHERE (@mid IS NULL OR l.id_machine_master = @mid) AND (@type IS NULL OR l.log_type = @type)
-            ORDER BY l.dc_date DESC
+            SELECT * FROM (
+                SELECT l.dc_date, m.model, m.line, pm.dm_address, pa.`name` AS parameter_name,
+                       l.log_type, NULL AS field_name, l.old_value, l.new_value, l.message,
+                       NULL AS changed_by
+                FROM machine_log l
+                LEFT JOIN machine_master m ON m.id = l.id_machine_master
+                LEFT JOIN `parameter` pa ON pa.id = l.id_parameter
+                LEFT JOIN parameter_machine pm ON pm.id_parameter = pa.id
+                WHERE (@mid IS NULL OR l.id_machine_master = @mid)
+                  AND (@type IS NULL OR l.log_type = @type)
+
+                UNION ALL
+
+                SELECT h.created_at AS dc_date, m.model, m.line, pm.dm_address, pa.`name` AS parameter_name,
+                       'CHANGE' AS log_type, h.field_name, h.old_value, h.new_value, h.reason AS message,
+                       h.created_by AS changed_by
+                FROM history_parameter h
+                JOIN `parameter` pa ON pa.id = h.id_parameter
+                JOIN `process` p ON p.id = pa.id_process
+                LEFT JOIN machine_master m ON m.id = p.id_machine_master
+                LEFT JOIN parameter_machine pm ON pm.id_parameter = pa.id
+                WHERE (@mid IS NULL OR p.id_machine_master = @mid)
+                  AND (@type IS NULL OR @type = 'CHANGE')
+            ) x
+            ORDER BY x.dc_date DESC
             LIMIT " + top, "@mid", masterId, "@type", logType);
         }
 

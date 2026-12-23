@@ -16,7 +16,7 @@ namespace MPAC.Middleware.Forms
         {
             _sql = sql;
             Text = "Machine Log";
-            Width = 1050; Height = 520;
+            Width = 1200; Height = 520;
             StartPosition = FormStartPosition.CenterParent;
 
             var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 40, Padding = new Padding(4) };
@@ -29,7 +29,7 @@ namespace MPAC.Middleware.Forms
             Controls.Add(_grid);
             Controls.Add(bar);
 
-            _type.Items.AddRange(new object[] { "ALL", "SUCCESS", "ERROR", "ABNORMAL", "INFO" });
+            _type.Items.AddRange(new object[] { "ALL", "SUCCESS", "ERROR", "ABNORMAL", "INFO", "CHANGE" });
             _type.SelectedIndex = 0;
 
             _grid.CellFormatting += delegate (object s, DataGridViewCellFormattingEventArgs e)
@@ -51,6 +51,18 @@ namespace MPAC.Middleware.Forms
                 // Kolom lain: ukuran sesuai isi
                 _grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.AllCells;
 
+                SetHeader("dc_date", "Date");
+                SetHeader("model", "Model");
+                SetHeader("line", "Line");
+                SetHeader("dm_address", "DM");
+                SetHeader("parameter_name", "Parameter");
+                SetHeader("log_type", "Type");
+                SetHeader("field_name", "Field");
+                SetHeader("old_value", "Old");
+                SetHeader("new_value", "New");
+                SetHeader("message", "Message / Reason");
+                SetHeader("changed_by", "Changed By");
+
                 var dc = _grid.Columns["dc_date"];
                 if (dc != null)
                 {
@@ -62,12 +74,18 @@ namespace MPAC.Middleware.Forms
                 var msg = _grid.Columns["message"];
                 if (msg != null)
                 {
-                    msg.MinimumWidth = 400;                                   
-                    msg.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;   
+                    msg.MinimumWidth = 300;
+                    msg.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
                     msg.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
                 }
             }
             catch (Exception ex) { Ui.Error(this, ex); }
+        }
+
+        private void SetHeader(string column, string header)
+        {
+            var col = _grid.Columns[column];
+            if (col != null) col.HeaderText = header;
         }
     }
 }
